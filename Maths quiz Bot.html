@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Maths Quiz — Telegram Bot WebApp</title>
+  <style>
+    /* सरल और साफ़ UI */
+    :root{font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", Arial; --bg:#0f1724; --card:#0b1220; --accent:#10b981; --muted:#94a3b8}
+    *{box-sizing:border-box}
+    body{margin:0; background:linear-gradient(180deg,#071028 0%, #07132a 100%); color:#e6eef8; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px}
+    .card{width:100%; max-width:520px; background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:14px; padding:20px; box-shadow: 0 6px 25px rgba(2,6,23,0.7)}
+    header{display:flex; align-items:center; justify-content:space-between; gap:12px}
+    header h1{font-size:18px; margin:0}
+    .meta{font-size:13px; color:var(--muted)}
+    .question-area{margin-top:18px; text-align:center}
+    .question{font-size:34px; font-weight:700; letter-spacing:1px}
+    .sub{color:var(--muted); margin-top:6px}
+    .input-row{display:flex; gap:8px; margin-top:18px}
+    input[type="text"]{flex:1; padding:14px 12px; border-radius:10px; border:1px solid rgba(255,255,255,0.06); background:transparent; color:inherit; font-size:18px}
+    button{padding:12px 14px; border-radius:10px; border:0; cursor:pointer; font-weight:600}
+    .btn-primary{background:var(--accent); color:#052018}
+    .btn-ghost{background:transparent; border:1px solid rgba(255,255,255,0.06); color:inherit}
+    .feedback{margin-top:14px; min-height:28px; font-weight:700}
+    .right{color:#22c55e}
+    .wrong{color:#ef4444}
+    .footer{display:flex; align-items:center; justify-content:space-between; margin-top:18px; gap:10px}
+    .stats{font-size:14px; color:var(--muted)}
+    .progress{height:8px; background:rgba(255,255,255,0.05); border-radius:8px; overflow:hidden}
+    .progress > i{display:block; height:100%; background:linear-gradient(90deg, rgba(16,185,129,0.9), rgba(34,197,94,0.9)); width:0%}
+    .small{font-size:13px; color:var(--muted)}
+    .center{display:flex; align-items:center; justify-content:center}
+    .controls{display:flex; gap:8px}
+    @media(max-width:420px){ .question{font-size:28px} input[type="text"]{font-size:16px} }
+  </style>
+</head>
+<body>
+  <div class="card" role="application">
+    <header>
+      <div>
+        <h1>Maths Quiz</h1>
+        <div class="meta">Type karke Enter dabao — Right/ Wrong turant dikhega</div>
+      </div>
+      <div class="small">Score: <span id="header-score">0</span></div>
+    </header>
+
+    <main>
+      <div class="question-area">
+        <div class="question" id="question">—</div>
+        <div class="sub" id="qtype">प्रश्न प्रकार: —</div>
+
+        <div class="input-row">
+          <input id="answer" type="text" inputmode="numeric" placeholder="अपना उत्तर यहाँ टाइप करो" autocomplete="off" />
+          <button id="submitBtn" class="btn-primary">Submit</button>
+          <button id="skipBtn" class="btn-ghost">Skip</button>
+        </div>
+
+        <div class="feedback" id="feedback" aria-live="polite"></div>
+
+        <div style="display:flex; gap:8px; margin-top:12px; justify-content:center" class="controls">
+          <button id="startBtn" class="btn-primary">Start Quiz</button>
+          <button id="endBtn" class="btn-ghost">End</button>
+        </div>
+
+        <div class="footer">
+          <div>
+            <div class="stats">Question <span id="qnum">0</span>/<span id="qtotal">10</span></div>
+            <div class="small">Correct: <span id="correct">0</span>  Wrong: <span id="wrong">0</span></div>
+          </div>
+          <div style="width:48%">
+            <div class="progress" aria-hidden="true"><i id="prog"></i></div>
+          </div>
+        </div>
+
+        <div style="margin-top:10px" class="center">
+          <button id="sendToTG" class="btn-ghost" title="Send result to Telegram bot (if opened via TG)">Send result to Telegram</button>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <script>
+    /* ====== Settings ====== */
+    const TOTAL_QUESTIONS = 10; // default total
+    const OPERATIONS = ['+','-','×','÷']; // supported operations
+    const MAX_NUMBER = 20; // numbers range 1..MAX_NUMBER
+
+    /* ====== State ====== */
+    let qIndex = 0, correct = 0, wrong = 0, current = null, started = false;
+
+    /* ====== DOM ====== */
+    const el = id => document.getElementById(id);
+    const questionEl = el('question');
+    const qtypeEl = el('qtype');
+    const answerEl = el('answer');
+    const feedbackEl = el('feedback');
+    const qnumEl = el('qnum');
+    const qtotalEl = el('qtotal');
+    const progEl = el('prog');
+    const headerScoreEl = el('header-score');
+    const correctEl = el('correct');
+    const wrongEl = el('wrong');
+    const startBtn = el('startBtn');
+    const submitBtn = el('submitBtn');
+    const skipBtn = el('skipBtn');
+    const endBtn = el('endBtn');
+    const sendToTG = el('sendToTG');
+
+    qtotalEl.textContent = TOTAL_QUESTIONS;
+
+    /* ====== Utility: generate a random math question ====== */
+    function randomInt(min, max){
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    function generateQuestion() {
+      // randomly pick op; for variety weight addition and multiplication more
+      const op = OPERATIONS[Math.floor(Math.random() * OPERATIONS.length)];
+      let a = randomInt(1, MAX_NUMBER);
+      let b = randomInt(1, MAX_NUMBER);
+
+      // for division, ensure clean division
+      if (op === '÷') {
+        b = randomInt(1, Math.max(2, Math.floor(MAX_NUMBER/2)));
+        a = b * randomInt(1, Math.floor(MAX_NUMBER / Math.max(1,b)));
+      }
+      // return object with display and exact numeric answer
+      let disp = `${a} ${op} ${b}`;
+      let ans;
+      switch(op){
+        case '+': ans = a + b; break;
+        case '-': ans = a - b; break;
+        case '×': ans = a * b; break;
+        case '÷': ans = +(a / b).toFixed(2); break; // 2 decimal places for division
+      }
+      return {a,b,op,disp,ans};
+    }
+
+    /* ====== UI update: show question ====== */
+    function showQuestion(qobj) {
+      questionEl.textContent = qobj.disp;
+      qtypeEl.textContent = `प्रश्न प्रकार: ${qobj.op === '×' ? 'गुणा' : qobj.op === '÷' ? 'भाग' : qobj.op === '+' ? 'जोड़' : 'घटाना'}`;
+      answerEl.value = '';
+      answerEl.focus();
+    }
+
+    /* ====== Feedback setter ====== */
+    function setFeedback(text, ok) {
+      feedbackEl.textContent = text;
+      feedbackEl.className = ok ? 'feedback right' : 'feedback wrong';
+    }
+
+    /* ====== Progress ====== */
+    function updateProgress() {
+      const percent = Math.round((qIndex / TOTAL_QUESTIONS) * 100);
+      progEl.style.width = percent + '%';
+      qnumEl.textContent = qIndex;
+      headerScoreEl.textContent = correct;
+      correctEl.textContent = correct;
+      wrongEl.textContent = wrong;
+    }
+
+    /* ====== Check answer ====== */
+    function checkAnswer(raw) {
+      if (!current) return;
+      const user = raw.trim();
+      if (user === '') { setFeedback('कोई उत्तर नहीं दिया।', false); return false; }
+
+      // Normalize numbers: allow integer or decimal
+      const userNum = Number(user.replace(',', '.'));
+      if (Number.isNaN(userNum)) { setFeedback('गलत संख्या फॉर्मेट — नंबर डालो', false); return false; }
+
+      // For division we compare up to 2 decimal places
+      const correctAns = current.ans;
+      let ok = false;
+      if (current.op === '÷') {
+        // compare with tolerance
+        ok = Math.abs(userNum - correctAns) < 0.015;
+      } else {
+        ok = userNum === correctAns;
+      }
+
+      if (ok) {
+        correct++;
+        setFeedback('सही ✅ — बढ़िया!', true);
+      } else {
+        wrong++;
+        setFeedback(`गलत ❌ — सही उत्तर: ${correctAns}`, false);
+      }
+      updateProgress();
+      return ok;
+    }
+
+    /* ====== Next question flow ====== */
+    function nextQuestion() {
+      if (qIndex >= TOTAL_QUESTIONS) {
+        finishQuiz();
+        return;
+      }
+      qIndex++;
+      current = generateQuestion();
+      showQuestion(current);
+      setFeedback('', null);
+      updateProgress();
+    }
+
+    /* ====== Start / End / Finish ====== */
+    function startQuiz(){
+      started = true;
+      qIndex = 0; correct = 0; wrong = 0;
+      setFeedback('', null);
+      nextQuestion();
+      startBtn.disabled = true;
+    }
+
+    function finishQuiz(){
+      started = false;
+      current = null;
+      setFeedback(`Quiz ख़त्म — Score: ${correct}/${TOTAL_QUESTIONS}`, true);
+      startBtn.disabled = false;
+      // If opened from Telegram WebApp, we can send data to bot:
+      try {
+        if (window.Telegram.WebApp) {
+          // sendData can be any JSON; actual server-side bot needs to handle it.
+          const payload = { type: 'quiz_result', score: correct, total: TOTAL_QUESTIONS, correct, wrong, timestamp: Date.now() };
+          window.Telegram.WebApp.sendData(JSON.stringify(payload));
+        }
+      } catch(e){
+        // ignore if not in TG
+      }
+    }
+
+    function endNow(){
+      // user ends early
+      finishQuiz();
+    }
+
+    /* ====== Event handlers ====== */
+    submitBtn.addEventListener('click', () => {
+      if (!started || !current) { setFeedback('पहले Start दबाओ', false); return; }
+      const ok = checkAnswer(answerEl.value);
+      // auto-move to next after short delay
+      setTimeout(() => {
+        if (qIndex >= TOTAL_QUESTIONS) finishQuiz();
+        else nextQuestion();
+      }, 900);
+    });
+
+    // Enter to submit
+    answerEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitBtn.click();
+      }
+    });
+
+    skipBtn.addEventListener('click', () => {
+      if (!started || !current) { setFeedback('Start करो पहले', false); return; }
+      wrong++;
+      setFeedback(`Skipped — सही उत्तर: ${current.ans}`, false);
+      updateProgress();
+      setTimeout(() => {
+        if (qIndex >= TOTAL_QUESTIONS) finishQuiz();
+        else nextQuestion();
+      }, 800);
+    });
+
+    startBtn.addEventListener('click', startQuiz);
+    endBtn.addEventListener('click', endNow);
+
+    // Send result to Telegram (manual)
+    sendToTG.addEventListener('click', () => {
+      try {
+        if (window.Telegram.WebApp) {
+          const payload = { type:'manual_send', score: correct, total: TOTAL_QUESTIONS, correct, wrong, time: Date.now() };
+          window.Telegram.WebApp.sendData(JSON.stringify(payload));
+          alert('Result sent to Telegram bot.');
+        } else {
+          alert('यह पेज Telegram WebApp context में नहीं खुला है। Bot integration तभी चलेगा।');
+        }
+      } catch(err){
+        alert('Send failed: ' + err.message);
+      }
+    });
+
+    // Friendly focus on load
+    window.addEventListener('load', () => {
+      answerEl.placeholder = 'उत्तर टाइप करें और Enter दबाएँ';
+      // If opened via Telegram WebApp, initialize
+      if (window.Telegram && window.Telegram.WebApp) {
+        try {
+          window.Telegram.WebApp.expand(); // अगर बोल रहा हो तो expand करें
+        } catch(e){}
+      }
+    });
+
+    // Initialize UI values
+    updateProgress();
+  </script>
+</body>
+</html>
